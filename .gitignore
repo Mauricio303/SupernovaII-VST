@@ -1,0 +1,14 @@
+build/
+cmake-build-*/
+.DS_Store
+*.user
+*.suo
+*.ncb
+*.sdf
+*.opensdf
+*.pdb
+*.ilk
+*.obj
+*.o
+*.log
+_deps/

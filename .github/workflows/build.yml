@@ -1,0 +1,101 @@
+name: Build Supernova II Pro-X VST3 / AU / Standalone
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.os_name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            os_name: Windows-x64
+            cmake_args: -A x64
+            artifact_dir: build/SupernovaII_artefacts/Release
+          - os: macos-latest
+            os_name: macOS-Universal
+            cmake_args: -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+            artifact_dir: build/SupernovaII_artefacts/Release
+          - os: ubuntu-latest
+            os_name: Linux-x64
+            cmake_args: ""
+            artifact_dir: build/SupernovaII_artefacts/Release
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev libfreetype-dev libx11-dev libxrandr-dev \
+            libxinerama-dev libxcursor-dev libxcomposite-dev \
+            libgl1-mesa-dev libfontconfig1-dev pkg-config ninja-build
+
+      - name: Configure CMake
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_args }}
+
+      - name: Build VST3, AU, Standalone & Tests
+        run: |
+          cmake --build build --config Release --parallel
+
+      - name: Run DSP & Hardware SysEx Verification Tests
+        run: |
+          ctest --test-dir build -C Release --output-on-failure
+
+      - name: Package release archive (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          mkdir -p dist/SupernovaII-ProX-${{ matrix.os_name }}
+          cp -R ${{ matrix.artifact_dir }}/VST3/* dist/SupernovaII-ProX-${{ matrix.os_name }}/ || true
+          cp -R ${{ matrix.artifact_dir }}/AU/* dist/SupernovaII-ProX-${{ matrix.os_name }}/ || true
+          cp -R ${{ matrix.artifact_dir }}/Standalone/* dist/SupernovaII-ProX-${{ matrix.os_name }}/ || true
+          cp README.md dist/SupernovaII-ProX-${{ matrix.os_name }}/ || true
+          cd dist && zip -r ../SupernovaII-ProX-${{ matrix.os_name }}.zip SupernovaII-ProX-${{ matrix.os_name }}
+
+      - name: Package release archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "dist/SupernovaII-ProX-Windows-x64"
+          Copy-Item -Recurse -Force "${{ matrix.artifact_dir }}/VST3/*" "dist/SupernovaII-ProX-Windows-x64/"
+          Copy-Item -Recurse -Force "${{ matrix.artifact_dir }}/Standalone/*" "dist/SupernovaII-ProX-Windows-x64/"
+          Copy-Item -Force "README.md" "dist/SupernovaII-ProX-Windows-x64/"
+          Compress-Archive -Path "dist/SupernovaII-ProX-Windows-x64" -DestinationPath "SupernovaII-ProX-Windows-x64.zip" -Force
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SupernovaII-ProX-${{ matrix.os_name }}
+          path: SupernovaII-ProX-${{ matrix.os_name }}.zip
+
+  release:
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release_assets
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release_assets/*.zip
